@@ -1,14 +1,18 @@
 {
   "files": [
     {
-      "name": "Y2C.ics",
-      "url": "ics/Y2C.ics"
+      "name": "01_Y2C.ics",
+      "url": "ics/01_Y2C.ics"
     },
     {
-      "name": "TKB-QLDT20261.ics",
-      "url": "ics/TKB-QLDT20261.ics"
+      "name": "02_Ck_iu.ics",
+      "url": "ics/02_Ck_iu.ics"
+    },
+    {
+      "name": "03_Chinh.ics",
+      "url": "ics/03_Chinh.ics"
     }
   ],
-  "default_mode": "week",
+  "default_mode": "month",
   "auto_sync": true
 }

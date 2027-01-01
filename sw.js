@@ -1,5 +1,5 @@
 // Service Worker cho TKB PWA
-const CACHE_NAME = 'tkb-classic-v2';
+const CACHE_NAME = 'tkb-classic-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -12,8 +12,9 @@ const STATIC_ASSETS = [
   './icons/apple-touch-icon.png',
   './favicon.ico',
   './ics/files.json',
-  './ics/Y2C.ics',
-  './ics/TKB-QLDT20261.ics'
+  './ics/01_Y2C.ics',
+  './ics/02_Ck_iu.ics',
+  './ics/03_Chinh.ics'
 ];
 
 self.addEventListener('install', (event) => {
@@ -38,17 +39,54 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+function isDataOrDocument(url) {
+  return (
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('.ics') ||
+    url.pathname.endsWith('/files.json') ||
+    url.pathname.endsWith('/config.json')
+  );
+}
+
 self.addEventListener('fetch', (event) => {
-  // Network first với fallback cache
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (isDataOrDocument(url)) {
+    // HTML & dữ liệu lịch: Network-first để luôn nhận lịch mới, fallback cache khi offline
+    event.respondWith(
+      fetch(req)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // Tài nguyên tĩnh (CSS/JS/icons/manifest): Stale-while-revalidate để tải lại tức thì
+  // (bù lại giới hạn Cache-Control 10 phút mặc định của GitHub Pages)
   event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response && response.status === 200) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      })
-      .catch(() => caches.match(event.request))
+    caches.match(req).then((cached) => {
+      const networkPromise = fetch(req)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          }
+          return response;
+        })
+        .catch(() => cached);
+
+      return cached || networkPromise;
+    })
   );
 });
