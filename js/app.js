@@ -1,12 +1,21 @@
 (function(){
   "use strict";
 
+  /* ===================== NON-BLOCKING GOOGLE FONTS ===================== */
+  const gfLink = document.getElementById('google-fonts');
+  if (gfLink) {
+    if (gfLink.sheet) gfLink.media = 'all';
+    else gfLink.addEventListener('load', () => { gfLink.media = 'all'; }, { once: true });
+  }
+
   /* ===================== STATE ===================== */
   let EVENTS = [];          // Danh sách sự kiện của file đang chọn
   let refDate = new Date(); // Luôn mặc định là ngày hôm nay
   let currentMode = 'month';// 'month' | 'week' | 'agenda'
   let activeFileName = '';
   let FILES_MAP = {};       // { 'filename.ics': [events] }
+  let ALL_FILE_NAMES = [];
+  let lastFocusedEl = null;
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -48,7 +57,7 @@
     $('#month-heading').textContent = MONTH_NAMES_HEADING(y, m);
 
     const grid = $('#month-grid');
-    grid.innerHTML = '';
+    grid.replaceChildren();
 
     const firstOfMonth = new Date(y, m, 1);
     const firstWeekday = (firstOfMonth.getDay() + 6) % 7; // Monday=0
@@ -69,34 +78,39 @@
       cells.push({ y: nextDate.getFullYear(), m: nextDate.getMonth(), d: nextDate.getDate(), outside: true });
     }
 
+    const frag = document.createDocumentFragment();
     for (const c of cells) {
-      const cellDiv = document.createElement('div');
-      cellDiv.className = 'day-cell' + (c.outside ? ' outside' : '');
+      const cellBtn = document.createElement('button');
+      cellBtn.type = 'button';
+      cellBtn.className = 'day-cell' + (c.outside ? ' outside' : '');
       const isToday = !c.outside && c.y === today.getFullYear() && c.m === today.getMonth() && c.d === today.getDate();
+
+      const dayEvents = eventsForDay(c.y, c.m, c.d);
+      cellBtn.setAttribute('aria-label', fmtDateVN(new Date(c.y, c.m, c.d)) + (dayEvents.length ? ', ' + dayEvents.length + ' sự kiện' : ', không có sự kiện'));
 
       const numSpan = document.createElement('span');
       numSpan.className = 'date-num' + (isToday ? ' today' : '');
       numSpan.textContent = c.d;
-      cellDiv.appendChild(numSpan);
+      cellBtn.appendChild(numSpan);
 
-      const dayEvents = eventsForDay(c.y, c.m, c.d);
       const maxShow = 3;
       dayEvents.slice(0, maxShow).forEach(ev => {
-        const chip = document.createElement('div');
+        const chip = document.createElement('span');
         chip.className = 'event-chip' + (ev.allDay ? ' allday' : '') + ' cat-' + (ev.category || 'normal');
         chip.textContent = ev.allDay ? ev.title : (fmtTime(ev.start) + ' ' + ev.title);
-        cellDiv.appendChild(chip);
+        cellBtn.appendChild(chip);
       });
       if (dayEvents.length > maxShow) {
-        const more = document.createElement('div');
+        const more = document.createElement('span');
         more.className = 'more-link';
         more.textContent = '+' + (dayEvents.length - maxShow) + ' khác';
-        cellDiv.appendChild(more);
+        cellBtn.appendChild(more);
       }
 
-      cellDiv.addEventListener('click', () => openDayModal(c.y, c.m, c.d));
-      grid.appendChild(cellDiv);
+      cellBtn.addEventListener('click', () => openDayModal(c.y, c.m, c.d));
+      frag.appendChild(cellBtn);
     }
+    grid.appendChild(frag);
   }
 
   /* ===================== RENDER: WEEK VIEW ===================== */
@@ -104,10 +118,11 @@
     $('#month-heading').textContent = weekHeadingText(refDate);
 
     const grid = $('#week-grid');
-    grid.innerHTML = '';
+    grid.replaceChildren();
 
     const mon = startOfWeek(refDate);
     const today = new Date();
+    const frag = document.createDocumentFragment();
 
     for (let i = 0; i < 7; i++) {
       const d = new Date(mon); d.setDate(mon.getDate() + i);
@@ -119,9 +134,16 @@
 
       const head = document.createElement('div');
       head.className = 'week-day-head' + (d.getDay() === 0 ? ' sun' : '');
-      head.innerHTML =
-        '<div class="wd-name">' + WEEKDAYS_SHORT[d.getDay()] + '</div>' +
-        '<div class="wd-num' + (isToday ? ' today' : '') + '">' + day + '</div>';
+
+      const wdName = document.createElement('div');
+      wdName.className = 'wd-name';
+      wdName.textContent = WEEKDAYS_SHORT[d.getDay()];
+      head.appendChild(wdName);
+
+      const wdNum = document.createElement('div');
+      wdNum.className = 'wd-num' + (isToday ? ' today' : '');
+      wdNum.textContent = day;
+      head.appendChild(wdNum);
       col.appendChild(head);
 
       const evWrap = document.createElement('div');
@@ -134,27 +156,39 @@
         evWrap.appendChild(empty);
       } else {
         for (const ev of dayEvents) {
-          const item = document.createElement('div');
+          const item = document.createElement('button');
+          item.type = 'button';
           item.className = 'week-event-item' + (ev.allDay ? ' allday' : '') + ' cat-' + (ev.category || 'normal');
-          item.innerHTML =
-            '<span class="week-event-time">' + (ev.allDay ? 'Cả ngày' : fmtTime(ev.start) + '–' + fmtTime(ev.end)) + '</span>' +
-            '<span class="week-event-title"></span>';
-          item.querySelector('.week-event-title').textContent = ev.title;
+
+          const timeSpan = document.createElement('span');
+          timeSpan.className = 'week-event-time';
+          timeSpan.textContent = ev.allDay ? 'Cả ngày' : fmtTime(ev.start) + '–' + fmtTime(ev.end);
+          item.appendChild(timeSpan);
+
+          const titleSpan = document.createElement('span');
+          titleSpan.className = 'week-event-title';
+          titleSpan.textContent = ev.title;
+          item.appendChild(titleSpan);
+
           item.addEventListener('click', () => openEventModal(ev));
           evWrap.appendChild(item);
         }
       }
       col.appendChild(evWrap);
-      grid.appendChild(col);
+      frag.appendChild(col);
     }
+    grid.appendChild(frag);
   }
 
   /* ===================== RENDER: AGENDA ===================== */
   function renderAgenda() {
     const list = $('#agenda-list');
-    list.innerHTML = '';
+    list.replaceChildren();
     if (EVENTS.length === 0) {
-      list.innerHTML = '<div class="empty-state">Không có sự kiện nào.</div>';
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = 'Không có sự kiện nào.';
+      list.appendChild(empty);
       return;
     }
     const groups = {};
@@ -164,6 +198,7 @@
       if (!groups[key]) { groups[key] = []; order.push(key); }
       groups[key].push(ev);
     }
+    const frag = document.createDocumentFragment();
     for (const key of order) {
       const evs = groups[key];
       const groupDiv = document.createElement('div');
@@ -173,19 +208,20 @@
       dateDiv.textContent = fmtDateVN(evs[0].start);
       groupDiv.appendChild(dateDiv);
       for (const ev of evs) {
-        const item = document.createElement('div');
+        const item = document.createElement('button');
+        item.type = 'button';
         item.className = 'agenda-item cat-' + (ev.category || 'normal');
-        const time = document.createElement('div');
+        const time = document.createElement('span');
         time.className = 'agenda-time mono';
         time.textContent = ev.allDay ? 'Cả ngày' : (fmtTime(ev.start) + '–' + fmtTime(ev.end));
-        const main = document.createElement('div');
+        const main = document.createElement('span');
         main.className = 'agenda-main';
-        const title = document.createElement('div');
+        const title = document.createElement('span');
         title.className = 'agenda-title';
         title.textContent = ev.title;
         main.appendChild(title);
         if (ev.location) {
-          const meta = document.createElement('div');
+          const meta = document.createElement('span');
           meta.className = 'agenda-meta';
           meta.textContent = '📍 ' + ev.location;
           main.appendChild(meta);
@@ -195,8 +231,9 @@
         item.addEventListener('click', () => openEventModal(ev));
         groupDiv.appendChild(item);
       }
-      list.appendChild(groupDiv);
+      frag.appendChild(groupDiv);
     }
+    list.appendChild(frag);
   }
 
   /* ===================== MODAL ===================== */
@@ -208,25 +245,59 @@
     holiday: 'Lịch nghỉ lễ'
   };
 
+  function showModal() {
+    lastFocusedEl = document.activeElement;
+    const overlay = $('#modal-overlay');
+    overlay.hidden = false;
+    $('#modal-close').focus();
+  }
+
+  function closeModal() {
+    const overlay = $('#modal-overlay');
+    if (overlay.hidden) return;
+    overlay.hidden = true;
+    if (lastFocusedEl && typeof lastFocusedEl.focus === 'function') {
+      lastFocusedEl.focus();
+    }
+    lastFocusedEl = null;
+  }
+
   function openDayModal(y, m, d) {
     const evs = eventsForDay(y, m, d);
     $('#modal-date').textContent = fmtDateVN(new Date(y, m, d));
     const body = $('#modal-body');
-    body.innerHTML = '';
+    body.replaceChildren();
     if (evs.length === 0) {
-      body.innerHTML = '<div class="empty-state" style="padding:24px 0;">Không có sự kiện nào trong ngày này.</div>';
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = 'Không có sự kiện nào trong ngày này.';
+      body.appendChild(empty);
     } else {
       for (const ev of evs) body.appendChild(renderEventDetail(ev));
     }
-    $('#modal-overlay').style.display = 'flex';
+    showModal();
   }
 
   function openEventModal(ev) {
     $('#modal-date').textContent = fmtDateVN(ev.start);
     const body = $('#modal-body');
-    body.innerHTML = '';
+    body.replaceChildren();
     body.appendChild(renderEventDetail(ev));
-    $('#modal-overlay').style.display = 'flex';
+    showModal();
+  }
+
+  function makeDetailRow(labelText, valueText, extraClass) {
+    const r = document.createElement('div');
+    r.className = 'ev-detail-row';
+    const lbl = document.createElement('span');
+    lbl.className = 'lbl';
+    lbl.textContent = labelText;
+    const val = document.createElement('span');
+    if (extraClass) val.className = extraClass;
+    val.textContent = valueText;
+    r.appendChild(lbl);
+    r.appendChild(val);
+    return r;
   }
 
   function renderEventDetail(ev) {
@@ -244,33 +315,53 @@
     title.textContent = ev.title;
     wrap.appendChild(title);
 
-    const timeRow = document.createElement('div');
-    timeRow.className = 'ev-detail-row';
-    timeRow.innerHTML = '<span class="lbl">Thời gian</span><span>' +
-      (ev.allDay ? 'Cả ngày, ' + fmtDateShort(ev.start) : fmtTime(ev.start) + ' – ' + fmtTime(ev.end) + ', ' + fmtDateShort(ev.start))
-      + '</span>';
-    wrap.appendChild(timeRow);
+    const timeText = ev.allDay
+      ? 'Cả ngày, ' + fmtDateShort(ev.start)
+      : fmtTime(ev.start) + ' – ' + fmtTime(ev.end) + ', ' + fmtDateShort(ev.start);
+    wrap.appendChild(makeDetailRow('Thời gian', timeText));
 
     if (ev.location) {
-      const r = document.createElement('div');
-      r.className = 'ev-detail-row';
-      r.innerHTML = '<span class="lbl">Địa điểm</span><span></span>';
-      r.lastElementChild.textContent = ev.location;
-      wrap.appendChild(r);
+      wrap.appendChild(makeDetailRow('Địa điểm', ev.location));
     }
     if (ev.description) {
-      const r = document.createElement('div');
-      r.className = 'ev-detail-row';
-      r.innerHTML = '<span class="lbl">Mô tả</span><span style="white-space:pre-wrap;"></span>';
-      r.lastElementChild.textContent = ev.description;
-      wrap.appendChild(r);
+      wrap.appendChild(makeDetailRow('Mô tả', ev.description, 'ev-detail-desc'));
     }
     return wrap;
   }
 
-  $('#modal-close').addEventListener('click', () => $('#modal-overlay').style.display = 'none');
-  $('#modal-overlay').addEventListener('click', (e) => { if (e.target.id === 'modal-overlay') $('#modal-overlay').style.display = 'none'; });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal-overlay').style.display = 'none'; });
+  $('#modal-close').addEventListener('click', closeModal);
+  $('#modal-overlay').addEventListener('click', (e) => {
+    if (e.target.id === 'modal-overlay') closeModal();
+  });
+
+  function trapModalFocus(e) {
+    const overlay = $('#modal-overlay');
+    if (overlay.hidden || e.key !== 'Tab') return;
+    const focusables = Array.from(overlay.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+      .filter(el => !el.disabled && el.offsetParent !== null);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (!$('#modal-overlay').hidden) {
+        closeModal();
+      } else {
+        closePickerMenu(true);
+      }
+      return;
+    }
+    trapModalFocus(e);
+  });
 
   /* ===================== CONTROLS & NAVIGATION ===================== */
   function updateHeading() {
@@ -288,12 +379,18 @@
 
   function setMode(mode) {
     currentMode = mode;
-    $('#seg-month').classList.toggle('active', mode === 'month');
-    $('#seg-week').classList.toggle('active', mode === 'week');
-    $('#seg-agenda').classList.toggle('active', mode === 'agenda');
-    $('#month-view').style.display = mode === 'month' ? 'block' : 'none';
-    $('#week-view').style.display = mode === 'week' ? 'block' : 'none';
-    $('#agenda-view').style.display = mode === 'agenda' ? 'block' : 'none';
+    const isMonth = mode === 'month';
+    const isWeek = mode === 'week';
+    const isAgenda = mode === 'agenda';
+    $('#seg-month').classList.toggle('active', isMonth);
+    $('#seg-week').classList.toggle('active', isWeek);
+    $('#seg-agenda').classList.toggle('active', isAgenda);
+    $('#seg-month').setAttribute('aria-pressed', String(isMonth));
+    $('#seg-week').setAttribute('aria-pressed', String(isWeek));
+    $('#seg-agenda').setAttribute('aria-pressed', String(isAgenda));
+    $('#month-view').hidden = !isMonth;
+    $('#week-view').hidden = !isWeek;
+    $('#agenda-view').hidden = !isAgenda;
     renderAll();
   }
 
@@ -318,17 +415,35 @@
   $('#seg-agenda').addEventListener('click', () => setMode('agenda'));
 
   /* ===================== ICS PICKER DROPDOWN ===================== */
+  function closePickerMenu(restoreFocus) {
+    const pickerMenu = $('#ics-picker-menu');
+    const pickerBtn = $('#ics-picker-btn');
+    const picker = $('#ics-picker');
+    if (!pickerMenu || pickerMenu.hidden) return;
+    pickerMenu.hidden = true;
+    if (picker) picker.classList.remove('open');
+    if (pickerBtn) {
+      pickerBtn.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) pickerBtn.focus();
+    }
+  }
+
   function initIcsPicker(fileNames) {
     const pickerMenu = $('#ics-picker-menu');
     const pickerBtn = $('#ics-picker-btn');
     const picker = $('#ics-picker');
     if (!pickerMenu || !fileNames || !fileNames.length) return;
 
-    pickerMenu.innerHTML = '';
+    pickerMenu.replaceChildren();
     fileNames.forEach(fname => {
-      const evCount = (FILES_MAP[fname] || []).length;
-      const item = document.createElement('div');
-      item.className = 'ics-menu-item' + (fname === activeFileName ? ' active' : '');
+      const loaded = Object.prototype.hasOwnProperty.call(FILES_MAP, fname);
+      const evCount = loaded ? FILES_MAP[fname].length : null;
+      const isSelected = fname === activeFileName;
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(isSelected));
+      item.className = 'ics-menu-item' + (isSelected ? ' active' : '');
       item.dataset.file = fname;
 
       const nameSpan = document.createElement('span');
@@ -338,14 +453,25 @@
 
       const countSpan = document.createElement('span');
       countSpan.className = 'ics-item-count';
-      countSpan.textContent = evCount + ' sự kiện';
+      countSpan.textContent = evCount === null ? '...' : (evCount + ' sự kiện');
       item.appendChild(countSpan);
 
       item.addEventListener('click', (e) => {
         e.stopPropagation();
         switchIcsFile(fname);
-        pickerMenu.style.display = 'none';
-        if (picker) picker.classList.remove('open');
+        closePickerMenu(true);
+      });
+
+      item.addEventListener('keydown', (e) => {
+        const items = $$('.ics-menu-item');
+        const idx = items.indexOf(item);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          items[(idx + 1) % items.length].focus();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          items[(idx - 1 + items.length) % items.length].focus();
+        }
       });
 
       pickerMenu.appendChild(item);
@@ -355,9 +481,14 @@
       pickerBtn._hasClick = true;
       pickerBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const isOpen = pickerMenu.style.display === 'block';
-        pickerMenu.style.display = isOpen ? 'none' : 'block';
-        if (picker) picker.classList.toggle('open', !isOpen);
+        const willOpen = pickerMenu.hidden;
+        pickerMenu.hidden = !willOpen;
+        if (picker) picker.classList.toggle('open', willOpen);
+        pickerBtn.setAttribute('aria-expanded', String(willOpen));
+        if (willOpen) {
+          const activeItem = pickerMenu.querySelector('.ics-menu-item.active') || pickerMenu.querySelector('.ics-menu-item');
+          if (activeItem) activeItem.focus();
+        }
       });
     }
 
@@ -365,8 +496,7 @@
       document._hasPickerOutsideClick = true;
       document.addEventListener('click', (e) => {
         if (picker && !picker.contains(e.target)) {
-          pickerMenu.style.display = 'none';
-          picker.classList.remove('open');
+          closePickerMenu(false);
         }
       });
     }
@@ -382,7 +512,9 @@
     $('#status-tag').textContent = EVENTS.length + ' sự kiện';
 
     $$('.ics-menu-item').forEach(el => {
-      el.classList.toggle('active', el.dataset.file === fileName);
+      const isActive = el.dataset.file === fileName;
+      el.classList.toggle('active', isActive);
+      el.setAttribute('aria-selected', String(isActive));
     });
 
     // Mặc định là ngày hôm nay
@@ -391,8 +523,16 @@
   }
 
   /* ===================== LOAD FILES FROM ICS/ FOLDER ===================== */
+  async function fetchAndParseIcs(fname) {
+    const res = await fetch("ics/" + fname);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    FILES_MAP[fname] = IcsParser.parseIcs(text);
+    return fname;
+  }
+
   async function loadFilesFromIcsFolder() {
-    let fileList = ["Y2C.ics", "TKB-QLDT20261.ics"];
+    let fileList = ["01_Y2C.ics", "02_Ck_iu.ics", "03_Chinh.ics"];
 
     // 1. Thử đọc danh sách file từ ics/files.json
     try {
@@ -405,31 +545,49 @@
       console.log("Dùng danh sách ics mặc định");
     }
 
-    // 2. Tải và phân tích tất cả các file .ics
-    for (const fname of fileList) {
-      try {
-        const res = await fetch("ics/" + fname);
-        if (res.ok) {
-          const text = await res.text();
-          FILES_MAP[fname] = IcsParser.parseIcs(text);
-        }
-      } catch (err) {
-        console.warn("Lỗi tải file ics/" + fname, err);
-      }
+    ALL_FILE_NAMES = fileList;
+    const saved = localStorage.getItem('tkb_classic_active_file');
+    const primaryFile = (saved && fileList.includes(saved)) ? saved : fileList[0];
+    const remainingFiles = fileList.filter(f => f !== primaryFile);
+
+    // 2. Tải & hiển thị ngay file đang chọn để tránh chuỗi waterfall tuần tự
+    let primaryLoaded = false;
+    try {
+      await fetchAndParseIcs(primaryFile);
+      primaryLoaded = true;
+      activeFileName = primaryFile;
+      initIcsPicker(ALL_FILE_NAMES);
+      switchIcsFile(activeFileName);
+    } catch (err) {
+      console.warn("Lỗi tải file ics/" + primaryFile, err);
     }
 
-    const availableNames = Object.keys(FILES_MAP);
+    // 3. Tải song song các file .ics còn lại ở nền
+    if (remainingFiles.length > 0) {
+      await Promise.allSettled(
+        remainingFiles.map(fname =>
+          fetchAndParseIcs(fname).catch(err => {
+            console.warn("Lỗi tải file ics/" + fname, err);
+          })
+        )
+      );
+    }
+
+    const availableNames = fileList.filter(f => Object.prototype.hasOwnProperty.call(FILES_MAP, f));
     if (availableNames.length === 0) {
+      $('#current-ics-name').textContent = 'Không có dữ liệu';
       $('#status-tag').textContent = 'Chưa có file .ics';
       return;
     }
 
-    // Chọn file active (ưu tiên lưu trước đó hoặc file đầu tiên)
-    const saved = localStorage.getItem('tkb_classic_active_file');
-    activeFileName = (saved && FILES_MAP[saved]) ? saved : availableNames[0];
-
-    initIcsPicker(availableNames);
-    switchIcsFile(activeFileName);
+    if (!primaryLoaded) {
+      activeFileName = availableNames[0];
+      initIcsPicker(availableNames);
+      switchIcsFile(activeFileName);
+    } else {
+      // Cập nhật lại số lượng sự kiện cho các file nền
+      initIcsPicker(availableNames);
+    }
   }
 
   /* ===================== TỰ ĐỘNG SANG NGÀY MỚI (MIDNIGHT WATCHER) ===================== */
@@ -438,7 +596,6 @@
     const todayStr = new Date().toDateString();
     if (todayStr !== lastCheckedDate) {
       lastCheckedDate = todayStr;
-      console.log("Đã sang ngày mới, cập nhật lại 'Hôm nay'...");
       renderAll();
     }
   }, 15000);
@@ -450,8 +607,9 @@
     });
   }
 
-  // Khởi động khi tải xong trang
+  // Khởi động khi tải xong trang: render khung lịch ngay để giảm CLS trước khi dữ liệu .ics về
   document.addEventListener('DOMContentLoaded', () => {
+    renderAll();
     loadFilesFromIcsFolder();
   });
 
